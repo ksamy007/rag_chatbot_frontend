@@ -5,7 +5,7 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { homeFor } from "@/components/AppShell";
 import { Button, InstLogo } from "@/components/ui";
 import { useDbVersion, useMounted } from "@/lib/hooks";
-import { currentUser, getInstitutionBySlug, login } from "@/lib/mock-db";
+import { currentUser, getInstitutionBySlug } from "@/lib/mock-db";
 
 const DEMO = [
   { label: "Student", u: "aarav", p: "student123" },
@@ -13,6 +13,15 @@ const DEMO = [
   { label: "Institution", u: "brightadmin", p: "bright123" },
   { label: "Platform admin", u: "admin", p: "admin123" },
 ];
+
+// "/api" is proxied to the backend by the rewrite in next.config.js
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "/api";
+
+// Reads the payload (username, id, role, exp) from the JWT returned by the backend
+function parseJwt(token: string) {
+  const b64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+  return JSON.parse(atob(b64));
+}
 
 function LoginForm() {
   const router = useRouter();
@@ -23,6 +32,7 @@ function LoginForm() {
   const [password, setP] = useState("");
   const [show, setShow] = useState(false);
   const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
 
   // Tenant branding: ?inst=bright-minds today, tenant.yourdomain.com in production (see nginx config).
   const slug = params.get("inst") ?? (mounted && !location.hostname.match(/^(localhost|\d)/) ? location.hostname.split(".")[0] : "");
@@ -30,11 +40,33 @@ function LoginForm() {
 
   useEffect(() => { if (mounted) { const u = currentUser(); if (u) router.replace(homeFor(u.role)); } }, [mounted, router]);
 
-  function submit(e: React.FormEvent) {
+  async function submit(e: React.FormEvent) {
     e.preventDefault();
-    const r = login(username, password);
-    if (r.error) return setError(r.error);
-    router.replace(homeFor(r.user!.role));
+    setLoading(true);
+    setError("");
+    try {
+      // OAuth2PasswordRequestForm expects form-encoded data, not JSON
+      const body = new URLSearchParams();
+      body.append("username", username);
+      body.append("password", password);
+
+      const res = await fetch(`${API_URL}/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body,
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Login failed");
+
+      localStorage.setItem("token", data.access_token);
+      const payload = parseJwt(data.access_token);
+      localStorage.setItem("user", JSON.stringify(payload));
+      router.replace(homeFor(payload.role));
+    } catch (err: any) {
+      setError(err.message || "Something went wrong");
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (
@@ -77,11 +109,14 @@ function LoginForm() {
                 <button type="button" onClick={() => setShow(!show)} className="absolute right-3 top-1/2 -translate-y-1/2 text-white/30 hover:text-white" aria-label={show ? "Hide password" : "Show password"}>{show ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
             </div>
             {error && <p role="alert" className="rounded-xl bg-rose-500/10 px-3.5 py-2.5 text-sm text-rose-300">{error}</p>}
-            <Button type="submit" className="w-full" disabled={!username || !password}>Sign in <ArrowRight size={16} /></Button>
+            <Button type="submit" className="w-full" disabled={!username || !password || loading}>
+              {loading ? "Signing in..." : <>Sign in <ArrowRight size={16} /></>}
+            </Button>
           </form>
 
+          {/* Demo buttons only prefill the form. Replace with real backend users or delete this block. */}
           <div className="mt-10 rounded-2xl border border-dashed border-white/10 p-4">
-            <p className="mb-3 text-[11px] font-medium uppercase tracking-wider text-white/30">Demo accounts (mock data)</p>
+            <p className="mb-3 text-[11px] font-medium uppercase tracking-wider text-white/30">Demo accounts</p>
             <div className="grid grid-cols-2 gap-2">
               {DEMO.map((d) => (
                 <button key={d.u} type="button" onClick={() => { setU(d.u); setP(d.p); setError(""); }} className="rounded-lg bg-white/[0.04] px-3 py-2 text-left text-xs text-white/60 transition hover:bg-white/10 hover:text-white">{d.label}</button>
