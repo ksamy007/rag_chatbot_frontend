@@ -115,12 +115,41 @@ export function login(username: string, password: string): { user?: User; error?
   commit();
   return { user };
 }
-export function logout() { localStorage.removeItem(SESSION); commit(); }
+export function logout() { localStorage.removeItem(SESSION); localStorage.removeItem(TOKEN); commit(); }
+export const signOut = logout;
 export function currentUser(): User | null {
   if (typeof window === "undefined") return null;
   const id = localStorage.getItem(SESSION);
+  if (id?.startsWith("api_") && !apiToken()) return null; // backend JWT missing or expired
   const u = id ? load().users.find((x) => x.id === id) : undefined;
   return u && u.active ? u : null;
+}
+
+/* ------------------------- backend (real API) session ---------------------- */
+const TOKEN = "tutorportal.token.v1";
+
+/** JWT for the real backend, or null when missing/expired. */
+export function apiToken(): string | null {
+  if (typeof window === "undefined") return null;
+  const t = localStorage.getItem(TOKEN);
+  if (!t) return null;
+  try {
+    const b64 = t.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const { exp } = JSON.parse(atob(b64)) as { exp?: number };
+    if (exp && exp * 1000 < Date.now()) return null;
+  } catch { return null; }
+  return t;
+}
+
+/** Store the backend token and keep a local copy of the user so the rest of the portal works unchanged. */
+export function signInApiUser(token: string, user: User) {
+  const s = load();
+  const existing = s.users.find((u) => u.id === user.id);
+  if (existing) Object.assign(existing, { role: user.role, name: user.name, username: user.username, instId: user.instId, subjects: user.subjects, active: true });
+  else s.users.push(user);
+  localStorage.setItem(TOKEN, token);
+  localStorage.setItem(SESSION, user.id);
+  commit();
 }
 
 /* ------------------------------- institutions ------------------------------ */
@@ -214,9 +243,6 @@ const tokens = (t: string) => t.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split
 /** Mock RAG: sentence overlap against the subject's documents. The real backend does vector search. */
 export function ask(student: User, subject: string, question: string) {
   const s = load();
-  const now = Date.now();
-  s.messages.push({ id: uid(), studentId: student.id, subject, from: "student", text: question, at: now });
-
   const q = new Set(tokens(question));
   let best = { score: 0, doc: null as Doc | null, text: "" };
   for (const doc of s.docs.filter((d) => d.instId === student.instId && d.subject === subject)) {
@@ -227,13 +253,26 @@ export function ask(student: User, subject: string, question: string) {
     });
   }
   const answered = best.doc !== null && (best.score >= 2 || (q.size === 1 && best.score === 1));
-  const topic = answered && best.doc ? best.doc.name : "Outside syllabus";
-  s.queries.push({ id: uid(), instId: student.instId!, studentId: student.id, subject, question, topic, answered, at: now });
+  recordExchange(student, subject, question, { answered, text: best.text, source: best.doc?.name });
+}
 
-  if (answered && best.doc) {
-    s.messages.push({ id: uid(), studentId: student.id, subject, from: "bot", text: best.text, source: best.doc.name, at: now + 1 });
+/**
+ * Save one question + answer to the chat history and analytics.
+ * Unanswered questions become a ticket for the tutor. Used by mock mode and the real backend.
+ */
+export function recordExchange(student: User, subject: string, question: string, r: { answered: boolean; text: string; source?: string }) {
+  const s = load();
+  const now = Date.now();
+  s.messages.push({ id: uid(), studentId: student.id, subject, from: "student", text: question, at: now });
+  const topic = r.answered && r.source ? r.source : r.answered ? subject : "Outside syllabus";
+  s.queries.push({ id: uid(), instId: student.instId!, studentId: student.id, subject, question, topic, answered: r.answered, at: now });
+
+  if (r.answered) {
+    s.messages.push({ id: uid(), studentId: student.id, subject, from: "bot", text: r.text, source: r.source, at: now + 1 });
   } else {
-    const tutor = s.users.find((u) => u.role === "tutor" && u.instId === student.instId && u.active && u.subjects.includes(subject));
+    // Backend users: leave the ticket unassigned so every tutor in the institution sees it.
+    const tutor = student.id.startsWith("api_") ? undefined
+      : s.users.find((u) => u.role === "tutor" && u.instId === student.instId && u.active && u.subjects.includes(subject));
     const ticket: Ticket = { id: uid(), instId: student.instId!, studentId: student.id, tutorId: tutor?.id, subject, question, status: "open", createdAt: now };
     s.tickets.push(ticket);
     s.messages.push({

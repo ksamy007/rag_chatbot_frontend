@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDbVersion, useSession } from "@/lib/hooks";
-import { ask, listMessages } from "@/lib/mock-db";
+import { apiAsk, BACKEND } from "@/lib/api";
+import { ask, listDocs, listMessages } from "@/lib/mock-db";
 import { cn, subjectStyle, timeAgo } from "@/lib/util";
 
 const SUGGEST: Record<string, string[]> = {
@@ -21,6 +22,7 @@ export default function ChatPage() {
   const v = useDbVersion();
   const [text, setText] = useState("");
   const [pending, setPending] = useState<string | null>(null);
+  const [error, setError] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const msgs = useMemo(() => (user ? listMessages(user.id, subject) : []), [user, subject, v]);
   const st = subjectStyle(subject);
@@ -32,9 +34,17 @@ export default function ChatPage() {
   function send(q: string) {
     const question = q.trim();
     if (!question || pending || !user) return;
-    setText(""); setPending(question);
-    // Short delay so the "thinking" state is visible. The real backend call is async anyway.
-    setTimeout(() => { ask(user, subject, question); setPending(null); }, 900);
+    setText(""); setPending(question); setError("");
+    if (!BACKEND) {
+      // Mock mode: short delay so the "thinking" state is visible.
+      setTimeout(() => { ask(user, subject, question); setPending(null); }, 900);
+      return;
+    }
+    // Real backend: POST /query. pdf_file = latest document uploaded to the backend for this subject.
+    const latest = user.instId ? listDocs(user.instId).filter((d) => d.subject === subject && d.remoteName).sort((a, b) => b.uploadedAt - a.uploadedAt)[0] : undefined;
+    apiAsk(user, subject, question, latest?.remoteName ?? "", latest?.name)
+      .catch((e: Error) => { setError(e.message); setText(question); })
+      .finally(() => setPending(null));
   }
 
   return (
@@ -67,6 +77,7 @@ export default function ChatPage() {
         </div>
       </div>
 
+      {error && <p role="alert" className="mx-4 mb-2 rounded-xl bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300 sm:mx-8">{error}</p>}
       <form onSubmit={(e) => { e.preventDefault(); send(text); }} className="border-t border-white/[0.06] bg-ink-950/60 px-4 py-4 backdrop-blur sm:px-8">
         <div className="mx-auto flex max-w-3xl items-center gap-2 rounded-2xl border border-white/10 bg-ink-800 p-2 pl-5 transition focus-within:border-brand/60 focus-within:ring-4 focus-within:ring-brand/10">
           <input value={text} onChange={(e) => setText(e.target.value)} placeholder={`Ask a question about ${subject}…`} aria-label="Your question" className="flex-1 bg-transparent py-2 text-white outline-none placeholder:text-white/30" />

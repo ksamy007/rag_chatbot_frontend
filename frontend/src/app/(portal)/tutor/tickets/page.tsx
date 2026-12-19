@@ -3,6 +3,7 @@ import { CheckCircle2, FileUp, Inbox, Send } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Avatar, Badge, Button, Card, Empty, PageHeader } from "@/components/ui";
 import { useDbVersion, useSession } from "@/lib/hooks";
+import { apiUpload, BACKEND } from "@/lib/api";
 import { addDoc, answerTicket, getUser, listTickets } from "@/lib/mock-db";
 import type { Ticket } from "@/lib/types";
 import { cn, readDocText, timeAgo } from "@/lib/util";
@@ -33,11 +34,21 @@ export default function TicketsPage() {
 function TicketCard({ t, tutorId }: { t: Ticket; tutorId: string }) {
   const student = getUser(t.studentId);
   const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const done = t.status === "resolved";
 
   async function attach(file?: File) {
-    if (!file) return;
-    addDoc({ instId: t.instId, tutorId, subject: t.subject, name: file.name, size: file.size, content: await readDocText(file) }, t.id);
+    if (!file || busy) return;
+    setBusy(true); setError("");
+    try {
+      const remoteName = BACKEND ? await apiUpload(file) : undefined;
+      addDoc({ instId: t.instId, tutorId, subject: t.subject, name: file.name, size: file.size, content: BACKEND ? "" : await readDocText(file), remoteName }, t.id);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setBusy(false);
+    }
   }
   return (
     <Card className="p-5">
@@ -52,10 +63,11 @@ function TicketCard({ t, tutorId }: { t: Ticket; tutorId: string }) {
             <div className="mt-3 space-y-3">
               <textarea className="input min-h-[84px] resize-y" placeholder="Write your answer to the student…" value={text} onChange={(e) => setText(e.target.value)} />
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white/[0.06] px-4 py-2 text-sm text-white hover:bg-white/10"><FileUp size={15} /> Upload a document instead
+                <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-white/[0.06] px-4 py-2 text-sm text-white hover:bg-white/10"><FileUp size={15} /> {busy ? "Uploading…" : "Upload a document instead"}
                   <input type="file" accept=".pdf,.doc,.docx,.txt,.md" className="hidden" onChange={(e) => attach(e.target.files?.[0])} /></label>
                 <Button disabled={!text.trim()} onClick={() => answerTicket(t.id, text.trim())}><Send size={15} /> Send answer</Button>
               </div>
+              {error && <p role="alert" className="rounded-xl bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">{error}</p>}
             </div>
           )}
         </div>

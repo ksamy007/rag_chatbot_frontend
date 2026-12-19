@@ -5,7 +5,8 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import { homeFor } from "@/components/AppShell";
 import { Button, InstLogo } from "@/components/ui";
 import { useDbVersion, useMounted } from "@/lib/hooks";
-import { currentUser, getInstitutionBySlug } from "@/lib/mock-db";
+import { apiLogin, BACKEND } from "@/lib/api";
+import { currentUser, getInstitutionBySlug, login } from "@/lib/mock-db";
 
 const DEMO = [
   { label: "Student", u: "aarav", p: "student123" },
@@ -13,15 +14,6 @@ const DEMO = [
   { label: "Institution", u: "brightadmin", p: "bright123" },
   { label: "Platform admin", u: "admin", p: "admin123" },
 ];
-
-// "/api" is proxied to the backend by the rewrite in next.config.js
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "/api";
-
-// Reads the payload (username, id, role, exp) from the JWT returned by the backend
-function parseJwt(token: string) {
-  const b64 = token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-  return JSON.parse(atob(b64));
-}
 
 function LoginForm() {
   const router = useRouter();
@@ -45,25 +37,17 @@ function LoginForm() {
     setLoading(true);
     setError("");
     try {
-      // OAuth2PasswordRequestForm expects form-encoded data, not JSON
-      const body = new URLSearchParams();
-      body.append("username", username);
-      body.append("password", password);
-
-      const res = await fetch(`${API_URL}/token`, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body,
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Login failed");
-
-      localStorage.setItem("token", data.access_token);
-      const payload = parseJwt(data.access_token);
-      localStorage.setItem("user", JSON.stringify(payload));
-      router.replace(homeFor(payload.role));
-    } catch (err: any) {
-      setError(err.message || "Something went wrong");
+      if (BACKEND) {
+        // Real backend: POST /auth/token, then GET /users/me
+        const user = await apiLogin(username, password);
+        router.replace(homeFor(user.role));
+      } else {
+        const r = login(username, password);
+        if (r.error || !r.user) throw new Error(r.error ?? "Login failed");
+        router.replace(homeFor(r.user.role));
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong");
     } finally {
       setLoading(false);
     }
@@ -114,7 +98,13 @@ function LoginForm() {
             </Button>
           </form>
 
-          {/* Demo buttons only prefill the form. Replace with real backend users or delete this block. */}
+          {BACKEND ? (
+            <p className="mt-10 rounded-2xl border border-dashed border-white/10 p-4 text-xs text-white/40">
+              Connected to the backend. Backend role <span className="text-white/70">admin</span> opens the Tutor portal (upload documents);
+              role <span className="text-white/70">user</span> opens the Student portal (chat).
+            </p>
+          ) : (
+          /* Demo buttons only prefill the form (mock mode). */
           <div className="mt-10 rounded-2xl border border-dashed border-white/10 p-4">
             <p className="mb-3 text-[11px] font-medium uppercase tracking-wider text-white/30">Demo accounts</p>
             <div className="grid grid-cols-2 gap-2">
@@ -123,6 +113,7 @@ function LoginForm() {
               ))}
             </div>
           </div>
+          )}
         </div>
       </div>
     </div>

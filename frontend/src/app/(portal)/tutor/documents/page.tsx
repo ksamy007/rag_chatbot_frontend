@@ -3,6 +3,7 @@ import { FileText, Trash2, UploadCloud } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Badge, Button, Card, Empty, PageHeader } from "@/components/ui";
 import { useDbVersion, useSession } from "@/lib/hooks";
+import { apiUpload, BACKEND } from "@/lib/api";
 import { addDoc, deleteDoc, listDocs } from "@/lib/mock-db";
 import { cn, fmtSize, readDocText, subjectStyle, timeAgo } from "@/lib/util";
 
@@ -12,16 +13,26 @@ export default function DocumentsPage() {
   const [subject, setSubject] = useState("");
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const docs = useMemo(() => (user?.instId ? listDocs(user.instId, user.id) : []), [user, v]);
   if (!user?.instId) return null;
   const active = subject || user.subjects[0];
 
   async function upload(files: FileList | null) {
-    if (!files || !user?.instId) return;
-    setBusy(true);
-    for (const f of Array.from(files)) addDoc({ instId: user.instId, tutorId: user.id, subject: active, name: f.name, size: f.size, content: await readDocText(f) });
-    setBusy(false);
+    if (!files || !user?.instId || busy) return;
+    setBusy(true); setError("");
+    try {
+      for (const f of Array.from(files)) {
+        // Real backend: POST /upload (multipart). The backend stores and indexes the file.
+        const remoteName = BACKEND ? await apiUpload(f) : undefined;
+        addDoc({ instId: user.instId, tutorId: user.id, subject: active, name: f.name, size: f.size, content: BACKEND ? "" : await readDocText(f), remoteName });
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Upload failed");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -39,6 +50,8 @@ export default function DocumentsPage() {
           <p className="mt-1 text-xs text-white/40">PDF, DOCX, TXT · goes to {active}</p>
           <input ref={input} type="file" multiple accept=".pdf,.doc,.docx,.txt,.md" className="hidden" onChange={(e) => { upload(e.target.files); e.target.value = ""; }} />
         </div>
+        {error && <p role="alert" className="mt-4 rounded-xl bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">{error}</p>}
+        {BACKEND && <p className="mt-3 text-xs text-white/35">Removing a document here only hides it from this list; the backend has no delete endpoint yet.</p>}
       </Card>
 
       <Card>

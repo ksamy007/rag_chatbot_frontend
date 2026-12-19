@@ -14,6 +14,35 @@ To reset the demo data, clear the site's localStorage.
 
 Production: `docker compose up --build` (nginx on :80 → Next.js, `/api/` → your backend).
 
+## Run locally with the real backend
+Two terminals, two ports. The browser only talks to the frontend (`:3000`); Next.js forwards `/api/*` to the backend (`:8000`).
+
+```bash
+# 1) backend (FastAPI)  ->  http://127.0.0.1:8000   (docs: /docs)
+cd chatbot_proj
+uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+
+# 2) frontend (Next.js) ->  http://localhost:3000
+cd frontend
+npm install
+npm run dev
+```
+`frontend/.env.local` sets `NEXT_PUBLIC_API_URL=/api` and `BACKEND_URL=http://127.0.0.1:8000`. Restart `npm run dev` after editing it.
+Empty `NEXT_PUBLIC_API_URL` = mock mode again.
+
+Create test users once (e.g. in http://127.0.0.1:8000/docs → `POST /auth/register`):
+`{"username":"tutor","password":"tutor123","role":"admin"}` (Tutor portal: upload) and `{"username":"student","password":"student123","role":"user"}` (Student portal: chat).
+
+| Frontend action | Backend call |
+|---|---|
+| Sign in | `POST /auth/token` (form) → `GET /users/me` |
+| Tutor → Documents upload / ticket "upload a document" | `POST /upload` (multipart, role `admin`) |
+| Student chat | `POST /query` `{question, pdf_file, top_k}` (role `user`) |
+
+Institutions, tickets and tutor insights still use the in-browser mock data (the backend has no endpoints for them yet); backend users are placed in the `inst_bright` institution.
+
+**Lightsail later:** `docker compose up --build`; nginx serves the frontend and proxies `/api/` → `backend:8000`, so the same `/api` URL works with no code change.
+
 ## Roles
 | Role | Lands on | Can do |
 |---|---|---|

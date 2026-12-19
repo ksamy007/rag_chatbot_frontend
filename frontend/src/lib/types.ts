@@ -32,6 +32,7 @@ export interface Doc {
   name: string;
   size: number;
   content: string;       // mock retrieval text. Real backend: chunks live in the vector store.
+  remoteName?: string;   // filename the real backend stored it under (POST /upload)
   uploadedAt: number;
 }
 

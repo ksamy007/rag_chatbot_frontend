@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useSession } from "@/lib/hooks";
+import { BACKEND } from "@/lib/api";
 import { getInstitution, listTickets, logout } from "@/lib/mock-db";
 import type { Role } from "@/lib/types";
 import { cn } from "@/lib/util";
@@ -22,6 +23,8 @@ const NAV: Record<Role, { href: string; label: string; icon: ReactNode }[]> = {
     { href: "/tutor", label: "Insights", icon: <BarChart3 size={18} /> },
     { href: "/tutor/documents", label: "Documents", icon: <FileText size={18} /> },
     { href: "/tutor/tickets", label: "Tickets", icon: <Ticket size={18} /> },
+    // Accounts live in the backend; mock mode manages them in the institution pages instead.
+    ...(BACKEND ? [{ href: "/tutor/users", label: "Users", icon: <Users size={18} /> }] : []),
   ],
   student: [
     { href: "/student", label: "My subjects", icon: <BookOpen size={18} /> },
